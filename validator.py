@@ -20,6 +20,7 @@ def generate_markdown(path, stats, records, globals_list, locals_list):
     md.append(f"**File:** `{os.path.basename(path)}`  ")
     md.append(f"**Project:** `{stats.get('project', 'Unnamed Project')}`  ")
     md.append(f"**Tasker Version:** {stats.get('pv', 'Unknown')}  ")
+    if stats.get('version'): md.append(f"**Project Version:** `{stats['version']}`  ")
     md.append("")
     md.append("## Summary Table")
     md.append("| Status | Check Category | Details |")
@@ -44,7 +45,7 @@ def generate_markdown(path, stats, records, globals_list, locals_list):
 # -----------------------------
 # DEEP VALIDATOR
 # -----------------------------
-def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_"):
+def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_", changelog_path=None):
     if not os.path.exists(path):
         print(f"[ERROR] File not found: {path}")
         return False
@@ -52,14 +53,44 @@ def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_"):
     records = []
     stats = {}
 
+    # -----------------------------
+    # ENCODING & FORMATTING
+    # -----------------------------
+    try:
+        # Tasker expects UTF-8. We verify encoding and scan for invalid XML control characters.
+        with open(path, 'r', encoding='utf-8', errors='strict') as f:
+            raw_content = f.read()
+            records.append({"status": "PASS", "category": "Encoding", "msg": "UTF-8 encoding verified"})
+
+            # Scan for invalid control characters (standard XML chars: 0x9, 0xA, 0xD are OK)
+            invalid_chars = [c for c in raw_content if ord(c) < 32 and ord(c) not in (9, 10, 13)]
+            if invalid_chars:
+                msg_inv = f"Invalid control characters detected: {len(invalid_chars)}"
+                records.append({"status": "FAIL", "category": "Encoding", "msg": msg_inv})
+
+            is_minified = "\n" not in raw_content
+            res_fmt = "INFO" if is_minified else "PASS"
+            msg_fmt = "XML is minified (single line). Pretty-print is recommended for Git." if is_minified else "XML is correctly indented (pretty-print)"
+            records.append({"status": res_fmt, "category": "Formatting", "msg": msg_fmt})
+    except UnicodeDecodeError as e:
+        records.append({"status": "FAIL", "category": "Encoding", "msg": f"Non-UTF-8 encoding detected: {e}"})
+        return False
+    except Exception as e:
+        print(f"[ERROR] Could not read file for formatting check: {e}")
+
     try:
         tree = ET.parse(path)
         root = tree.getroot()
+        records.append({"status": "PASS", "category": "Syntax", "msg": "XML is well-formed"})
     except ET.ParseError as e:
         print(f"[ERROR] XML Parse Error: {e}")
+        records.append({"status": "FAIL", "category": "Syntax", "msg": f"Malformed XML: {e}"})
         return False
 
     print(f"--- Deep Validation: {path} ---")
+
+    if root.tag != "TaskerData":
+        records.append({"status": "FAIL", "category": "Metadata", "msg": f"Invalid root tag: <{root.tag}> (Expected <TaskerData>)"})
 
     pv = root.get("pv")
     if pv:
@@ -87,20 +118,91 @@ def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_"):
     scenes = root.findall("Scene")
     task_names = {t.find("nme").text for t in tasks if t.find("nme") is not None}
 
-    task_slots = [t.get("sr", "").replace("task", "") for t in tasks]
-    prof_slots = [p.get("sr", "").replace("prof", "") for p in profiles]
-    missing_task_slots = [x for x in tids if x not in task_slots]
-    missing_prof_slots = [x for x in pids if x not in prof_slots]
+    # Corrected: tids/pids should match internal <id> tags, not 'sr' attributes
+    internal_task_ids = [t.find("id").text for t in tasks if t.find("id") is not None]
+    internal_prof_ids = [p.find("id").text for p in profiles if p.find("id") is not None]
+    missing_task_ids = [x for x in tids if x not in internal_task_ids]
+    missing_prof_ids = [x for x in pids if x not in internal_prof_ids]
     
-    res_task = "FAIL" if missing_task_slots else "PASS"
-    msg_task = f"Missing Task slots: {missing_task_slots}" if missing_task_slots else "All Task slots present"
+    res_task = "FAIL" if missing_task_ids else "PASS"
+    msg_task = f"Task IDs listed in Project metadata missing from file: {missing_task_ids}" if missing_task_ids else "All Project Task IDs accounted for"
     print(f"[{res_task}] {msg_task}")
     records.append({"status": res_task, "category": "Slots", "msg": msg_task})
 
-    res_prof = "FAIL" if missing_prof_slots else "PASS"
-    msg_prof = f"Missing Profile slots: {missing_prof_slots}" if missing_prof_slots else "All Profile slots present"
+    res_prof = "FAIL" if missing_prof_ids else "PASS"
+    msg_prof = f"Profile IDs listed in Project metadata missing from file: {missing_prof_ids}" if missing_prof_ids else "All Project Profile IDs accounted for"
     print(f"[{res_prof}] {msg_prof}")
     records.append({"status": res_prof, "category": "Slots", "msg": msg_prof})
+
+    # -----------------------------
+    # VERSION CONSISTENCY CHECK
+    # -----------------------------
+    if changelog_path and os.path.exists(changelog_path):
+        log_version = None
+        v_pattern = re.compile(r'v(\d+\.\d+\.\d+)')
+        try:
+            with open(changelog_path, 'r') as f:
+                for line in reversed(f.readlines()):
+                    v_match = v_pattern.search(line)
+                    if v_match:
+                        log_version = v_match.group(1)
+                        break
+        except Exception as e:
+            print(f"[ERROR] Failed to parse change.log: {e}")
+
+        if log_version:
+            xml_version = None
+            v_var = f"{prefix}VERSION"
+            for t in tasks:
+                for a in t.findall("Action"):
+                    if (a.find("code") is not None and a.find("code").text == "547" and 
+                        a.find("Str[@sr='arg0']") is not None and a.find("Str[@sr='arg0']").text == v_var):
+                        val_node = a.find("Str[@sr='arg1']")
+                        if val_node is not None:
+                            xml_version = val_node.text.strip().lstrip('v')
+                            break
+                if xml_version: break
+            
+            if xml_version:
+                stats['version'] = xml_version
+                v_status = "PASS" if xml_version == log_version else "FAIL"
+                v_msg = f"Version match: {xml_version}" if v_status == "PASS" else f"Version mismatch! XML:{xml_version} Log:{log_version}"
+            else:
+                v_status = "FAIL"
+                v_msg = f"Missing version variable {v_var} in XML (Expected: {log_version})"
+            
+            print(f"[{v_status}] {v_msg}")
+            records.append({"status": v_status, "category": "Metadata", "msg": v_msg})
+
+    # -----------------------------
+    # PROPRIETARY SCHEMA VALIDATION
+    # -----------------------------
+    schema_errors = []
+    for t in tasks:
+        t_sr = t.get("sr", "unknown")
+        if t.find("id") is None: schema_errors.append(f"Task {t_sr} missing <id>")
+        if t.find("nme") is None: schema_errors.append(f"Task {t_sr} missing <nme>")
+        
+        for a in t.findall("Action"):
+            a_sr = a.get("sr", "unknown")
+            if not a_sr.startswith("act"):
+                schema_errors.append(f"Action in {t_sr} has invalid sr attribute: {a_sr}")
+            
+            # Check that arguments inside the action have 'sr' attributes (e.g., arg0, arg1)
+            for child in a:
+                if child.tag in ["Str", "Int", "Bundle", "Float"] and child.get("sr") is None:
+                    schema_errors.append(f"Action {a_sr} in {t_sr} has {child.tag} missing 'sr' argument index")
+
+    for p in profiles:
+        p_sr = p.get("sr", "unknown")
+        if p.find("nme") is None and p.get("nme") is None:
+            schema_errors.append(f"Profile {p_sr} missing name")
+
+    res_schema = "FAIL" if schema_errors else "PASS"
+    msg_schema = f"Tasker proprietary schema violations: {len(schema_errors)}" if schema_errors else "Tasker proprietary schema verified"
+    if schema_errors:
+        print(f"[{res_schema}] {msg_schema}: {schema_errors[:3]}...") # Show first 3
+    records.append({"status": res_schema, "category": "Schema", "msg": msg_schema})
 
     internal_ids = [t.find("id").text for t in tasks if t.find("id") is not None]
     dup_ids = {x for x in internal_ids if internal_ids.count(x) > 1}
@@ -392,6 +494,35 @@ def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_"):
 
     records.append({"status": res_size, "category": "Performance", "msg": msg_size})
 
+    # -----------------------------
+    # SECURITY: SECRETS SCAN
+    # -----------------------------
+    # Patterns for common API keys and sensitive tokens
+    SECRET_PATTERNS = {
+        "Generic 32-char Key": r'\b[a-fA-F0-9]{32}\b',
+        "Google API Key": r'\bAIza[0-9A-Za-z\-_]{35}\b',
+        "AWS Access Key": r'\bAKIA[0-9A-Z]{16}\b',
+        "Slack Token": r'\bxox[baprs]-[0-9a-zA-Z]{10,48}\b',
+        "Bearer Token": r'\bBearer\s+[a-zA-Z0-9\-\._~+/]+=*\b'
+    }
+    found_secrets = []
+    for t in tasks:
+        t_nme = t.find("nme").text if t.find("nme") is not None else "Unknown"
+        for a in t.findall("Action"):
+            a_idx = a.get("sr", "").replace("act", "")
+            for node in a.iter():
+                if node.text and len(node.text) > 10:
+                    # Ignore strings that are solely Tasker variables
+                    if node.text.startswith("%") and len(node.text.split()) == 1:
+                        continue
+                    for label, pattern in SECRET_PATTERNS.items():
+                        if re.search(pattern, node.text):
+                            found_secrets.append(f"{t_nme} (act{a_idx})")
+    res_sec = "INFO" if found_secrets else "PASS"
+    msg_sec = f"Potential secrets detected in: {', '.join(sorted(list(set(found_secrets))))}" if found_secrets else "No potential secrets detected"
+    if found_secrets: print(f"[{res_sec}] {msg_sec}")
+    records.append({"status": res_sec, "category": "Security", "msg": msg_sec})
+
     autoinput_actions = []
     for t in tasks:
         task_name = t.find("nme").text if t.find("nme") is not None else "Unknown"
@@ -448,6 +579,7 @@ if __name__ == "__main__":
     parser.add_argument("file", help="Path to the .prj.xml file")
     parser.add_argument("-m", "--markdown", help="Output Markdown report path")
     parser.add_argument("-p", "--prefix", default="%SIG_", help="Global prefix (default: %SIG_)")
+    parser.add_argument("-c", "--changelog", help="Path to change.log for version verification")
     args = parser.parse_args()
-    success = validate_tasker_xml_deep(args.file, args.markdown, args.prefix)
+    success = validate_tasker_xml_deep(args.file, args.markdown, args.prefix, args.changelog)
     sys.exit(0 if success else 1)

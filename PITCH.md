@@ -13,7 +13,7 @@ If you’ve ever manually edited a project or merged XMLs only to have Tasker re
 *   🔄 **Infinite Loop Detection:** Finds circular task calls and self-referencing `Goto` actions.
 *   📏 **Bound Validation:** Ensures numeric `Goto` targets are within the actual action range of the task.
 *   ⚡ **Performance Auditing:** Flags deeply nested task call chains (depth > 5) that might cause lag.
-*   ⚡ **Performance Auditing:** Flags deeply nested task call chains (depth > 5) and **tasks with more than 30 actions**.
+*   🔐 **Security Audit:** Automatically flags potential API keys or sensitive tokens hardcoded in actions.
 *   📂 **Storage Safety:** Identifies hardcoded file paths (Read/Write/Delete) that don't exist locally.
 *   🏗️ **Structural Sanity:** Verifies `tids`/`pids` slots match the actual content.
 *   🛡️ **Logic & Resiliency:** Checks for missing "Stop on Error" in AutoInput/Plugin actions.
@@ -32,4 +32,4 @@ I'd love to hear about any false positives or specialized plugin tags I might ha
 ---
 **Repository:** https://github.com/5310H/tasker_tools  
 **Document Version:** 1.2.0
-**Author:** 5310H
+**Author:** kjgerhart

@@ -7,6 +7,7 @@ A professional-grade CLI linter and validator for Tasker `.prj.xml` files. This 
 *   🔗 **Reference Integrity:** Validates all `Goto` labels and `Run Task` targets to prevent silent runtime failures.
 *   🏗️ **Structural Sanity:** Verifies that Project metadata (`tids`/`pids`) matches the actual tasks and profiles present in the XML.
 *   🛡️ **Plugin Resiliency:** Identifies AutoInput or plugin actions missing the "Stop on Error" flag, preventing device lockups if services are unresponsive.
+*   🔐 **Security Auditing:** Scans XML text nodes for potential secrets like API keys, AWS keys, and Slack tokens.
 *   ⚡ **Performance Auditing:** Flags deeply nested task call chains and tasks with excessive actions.
 *   🧹 **Variable Auditing:** Detects unused local variables and enforces custom global namespaces.
 *   📝 **Action Labeling:** Highlights critical actions (Run Task, AutoInput, App Launch) missing labels.
