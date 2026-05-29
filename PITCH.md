@@ -31,5 +31,5 @@ I'd love to hear about any false positives or specialized plugin tags I might ha
 
 ---
 **Repository:** https://github.com/5310H/tasker_tools  
-**Document Version:** 1.2.0
-**Author:** kjgerhart
+**Document Version:** 1.2.8
+**Author:** 5310H

@@ -48,5 +48,5 @@ python3 validator.py your_project.prj.xml --prefix %MYPROJ_
 This tool is currently in beta. Tasker XML is full of proprietary tags and edge cases; if you find a false positive or an unhandled tag, please report it!
 
 ---
-**Version:** 1.1.0  
-**Author:** kjgerhart
+**Version:** 1.2.8  
+**Author:** 5310H

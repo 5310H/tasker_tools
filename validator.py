@@ -178,25 +178,57 @@ def validate_tasker_xml_deep(path, output_md=None, prefix="%SIG_", changelog_pat
     # PROPRIETARY SCHEMA VALIDATION
     # -----------------------------
     schema_errors = []
+    # Action signatures known to cause import issues if incomplete
+    EXPECTED_ARITY = {
+        "30": {"count": 5},   # Wait: ms, s, m, h, d
+        "20": {"count": 4},   # Launch App: pkg, title, recents, new_copy
+        "598": {"count": 7}   # Variable Search Replace
+    }
+
     for t in tasks:
         t_sr = t.get("sr", "unknown")
-        if t.find("id") is None: schema_errors.append(f"Task {t_sr} missing <id>")
-        if t.find("nme") is None: schema_errors.append(f"Task {t_sr} missing <nme>")
+        t_nme = t.find("nme").text if t.find("nme") is not None else "Unknown"
+        if t.find("id") is None: schema_errors.append(f"Task '{t_nme}' missing <id>")
+        if t.find("nme") is None: schema_errors.append(f"Task '{t_sr}' missing <nme>")
         
         for a in t.findall("Action"):
             a_sr = a.get("sr", "unknown")
+            code = a.find("code").text if a.find("code") is not None else ""
             if not a_sr.startswith("act"):
-                schema_errors.append(f"Action in {t_sr} has invalid sr attribute: {a_sr}")
+                schema_errors.append(f"Action in Task '{t_nme}' has invalid sr attribute: {a_sr}")
             
-            # Check that arguments inside the action have 'sr' attributes (e.g., arg0, arg1)
+            # Argument Analysis
+            args_found = []
             for child in a:
-                if child.tag in ["Str", "Int", "Bundle", "Float"] and child.get("sr") is None:
-                    schema_errors.append(f"Action {a_sr} in {t_sr} has {child.tag} missing 'sr' argument index")
+                if child.tag in ["Str", "Int", "Bundle", "Float"]:
+                    arg_sr = child.get("sr")
+                    if arg_sr is None:
+                        schema_errors.append(f"Task '{t_nme}' {a_sr}: {child.tag} missing 'sr' index")
+                    elif arg_sr.startswith("arg"):
+                        try:
+                            args_found.append(int(arg_sr.replace("arg", "")))
+                        except ValueError: pass
+            
+            # Check for sequence gaps (Tasker's parser often fails if args skip a number)
+            if args_found:
+                max_arg = max(args_found)
+                missing = [i for i in range(max_arg) if i not in args_found]
+                if missing:
+                    schema_errors.append(f"Task '{t_nme}' {a_sr}: Argument gaps detected {['arg'+str(m) for m in missing]}")
+
+            # Specific Arity Checks
+            if code in EXPECTED_ARITY:
+                actual = len(args_found)
+                expected = EXPECTED_ARITY[code]["count"]
+                if actual < expected:
+                    schema_errors.append(f"Task '{t_nme}' {a_sr}: Code {code} expects {expected} args, found {actual}")
 
     for p in profiles:
         p_sr = p.get("sr", "unknown")
+        p_nme = p.find("nme").text if p.find("nme") is not None else p.get("nme", "Unknown")
+        if p.find("id") is None: schema_errors.append(f"Profile '{p_nme}' missing <id>")
         if p.find("nme") is None and p.get("nme") is None:
-            schema_errors.append(f"Profile {p_sr} missing name")
+            schema_errors.append(f"Profile '{p_sr}' missing name")
 
     res_schema = "FAIL" if schema_errors else "PASS"
     msg_schema = f"Tasker proprietary schema violations: {len(schema_errors)}" if schema_errors else "Tasker proprietary schema verified"
